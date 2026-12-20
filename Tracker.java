@@ -2,8 +2,8 @@ package pl.cooldownview;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.AbstractClientPlayer;
-import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.chat.Component;
 import net.minecraft.world.BossEvent;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.AABB;
@@ -25,9 +25,12 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Wykrywa uzycia itemow przez innych graczy (zamach reka / rozpoczecie uzywania itemu)
- * i odlicza ich cooldowny. Czasy odnowienia bierze z configu albo uczy sie ich
- * z Twoich wlasnych paskow (bossbar) typu "Blok widmo 38s".
+ * Wykrywa uzycia itemow przez innych graczy i odlicza ICH COOLDOWNY.
+ * Pokazuje tylko itemy, ktorych czas odnowienia da sie ustalic:
+ * 1) wpisany recznie w configu,
+ * 2) odczytany z samego itemu (komponent use_cooldown albo opis/lore z napisem "cooldown ... 30s"),
+ * 3) nauczony z Twoich wlasnych paskow (bossbar) typu "Blok widmo 38s".
+ * Itemy bez znanego cooldownu sa ignorowane.
  */
 public final class Tracker {
 
@@ -36,7 +39,6 @@ public final class Tracker {
         String name;
         ItemStack icon;
         long startMs;
-        /** 0 = nie znamy czasu odnowienia */
         long endMs;
     }
 
@@ -56,11 +58,11 @@ public final class Tracker {
     private static Field bossMapField;
     private static boolean bossFieldTried;
 
-    private static final Set<String> RARE = Set.of(
-            "ender_pearl", "chorus_fruit", "wind_charge", "golden_apple", "enchanted_golden_apple");
-
     private static final Pattern BAR = Pattern.compile("^(.*?)[\\s:|\\-\u2013]*((?:\\d+\\s*[hHmMsS]\\s*)+)$");
     private static final Pattern PART = Pattern.compile("(\\d+)\\s*([hHmMsS])");
+    private static final Pattern USE_CD = Pattern.compile("use_cooldown\\W{1,6}UseCooldown\\[seconds=([0-9]+(?:\\.[0-9]+)?)");
+    private static final Pattern LORE_CD = Pattern.compile(
+            "(?i)(cooldown|odnowieni\\w*|odnawia\\w*|prze\u0142adowani\\w*|przeladowani\\w*|\u0142adowani\\w*|czas odnowienia)\\D{0,25}?(\\d+(?:[.,]\\d+)?)\\s*(minut\\w*|min|m|sekund\\w*|sek|s)?");
 
     private Tracker() {
     }
@@ -108,18 +110,18 @@ public final class Tracker {
         for (Map<String, Timer> m : TIMERS.values()) {
             Iterator<Timer> it = m.values().iterator();
             while (it.hasNext()) {
-                Timer t = it.next();
-                boolean gone = t.endMs != 0 ? now >= t.endMs : now - t.startMs > 90_000L;
-                if (gone) {
+                if (now >= it.next().endMs) {
                     it.remove();
                 }
             }
         }
 
-        pickTarget(mc, seen);
+        pickTarget(mc);
 
         if (tickCount % 10 == 0) {
-            learnFromBossbars(mc);
+            for (String text : bossTexts(mc)) {
+                parseBar(text);
+            }
         }
         if (dirty && tickCount % 100 == 0) {
             dirty = false;
@@ -127,7 +129,7 @@ public final class Tracker {
         }
     }
 
-    private static void pickTarget(Minecraft mc, Set<UUID> seen) {
+    private static void pickTarget(Minecraft mc) {
         targetId = null;
         targetName = "";
         Vec3 eye = mc.player.getEyePosition();
@@ -162,6 +164,78 @@ public final class Tracker {
         return s.replaceAll("\u00a7.", "").replaceAll("[\\uE000-\\uF8FF]", "").trim();
     }
 
+    // ---------- ustalanie cooldownu itemu ----------
+
+    private static String components(ItemStack st) {
+        try {
+            return String.valueOf(st.getComponents());
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    /** Komponent use_cooldown (serwer moze go nadawac swoim itemom). */
+    static Integer fromComponent(String comps) {
+        Matcher m = USE_CD.matcher(comps);
+        if (m.find()) {
+            try {
+                double s = Double.parseDouble(m.group(1));
+                if (s >= 2.0) {
+                    return (int) Math.round(s);
+                }
+            } catch (NumberFormatException ignored) {
+                // pomijamy
+            }
+        }
+        return null;
+    }
+
+    /** Opis (lore) itemu z napisem w stylu "Cooldown: 30s" / "Odnowienie: 1m". */
+    static Integer fromLore(String comps) {
+        int a = comps.indexOf("minecraft:lore");
+        if (a < 0) {
+            return null;
+        }
+        int b = comps.indexOf("minecraft:", a + 14);
+        String lore = b < 0 ? comps.substring(a) : comps.substring(a, b);
+        Matcher m = LORE_CD.matcher(lore);
+        while (m.find()) {
+            try {
+                double n = Double.parseDouble(m.group(2).replace(',', '.'));
+                String unit = m.group(3) == null ? "s" : m.group(3).toLowerCase(Locale.ROOT);
+                double secs = unit.startsWith("m") ? n * 60 : n;
+                if (secs >= 2 && secs <= 7200) {
+                    return (int) Math.round(secs);
+                }
+            } catch (NumberFormatException ignored) {
+                // pomijamy
+            }
+        }
+        return null;
+    }
+
+    static Integer durationFor(ItemStack st, String idPath, String key, String comps) {
+        Integer d = Cfg.manual.get(key);
+        if (d == null) {
+            d = Cfg.manual.get(Cfg.norm(idPath.replace('_', ' ')));
+        }
+        if (d != null) {
+            return d;
+        }
+        d = fromComponent(comps);
+        if (d != null) {
+            return d;
+        }
+        d = fromLore(comps);
+        if (d != null) {
+            return d;
+        }
+        if (!isTool(idPath)) {
+            return Cfg.learned.get(key);
+        }
+        return null;
+    }
+
     private static void trigger(AbstractClientPlayer p, ItemStack st, long now) {
         if (st.isEmpty()) {
             return;
@@ -172,49 +246,33 @@ public final class Tracker {
         if (key.isEmpty()) {
             return;
         }
-        boolean custom = st.has(DataComponents.CUSTOM_NAME);
-        boolean tool = isTool(idPath);
-
-        Integer dur = Cfg.manual.get(key);
+        Integer dur = durationFor(st, idPath, key, components(st));
         if (dur == null) {
-            dur = Cfg.manual.get(Cfg.norm(idPath.replace('_', ' ')));
-        }
-        if (dur == null && !tool) {
-            dur = Cfg.learned.get(key);
-        }
-        if (dur == null) {
-            if (!Cfg.showUnknown || tool) {
-                return;
-            }
-            if (!custom && !RARE.contains(idPath)) {
-                return;
-            }
+            return; // item bez cooldownu - ignorujemy
         }
 
         Map<String, Timer> m = TIMERS.computeIfAbsent(p.getUUID(), k -> new LinkedHashMap<>());
         Timer ex = m.get(key);
-        if (ex != null) {
-            boolean stillRunning = ex.endMs != 0 ? now < ex.endMs : now - ex.startMs < 3000L;
-            if (stillRunning) {
-                return;
-            }
+        if (ex != null && now < ex.endMs) {
+            return;
         }
         Timer t = new Timer();
         t.key = key;
         t.name = cleanName(rawName);
         t.icon = st.copyWithCount(1);
         t.startMs = now;
-        t.endMs = dur == null ? 0L : now + dur * 1000L;
+        t.endMs = now + dur * 1000L;
         m.put(key, t);
     }
 
     // ---------- uczenie sie z Twoich paskow ----------
 
-    private static void learnFromBossbars(Minecraft mc) {
+    private static List<String> bossTexts(Minecraft mc) {
+        List<String> out = new ArrayList<>();
         try {
             Object overlay = mc.gui.getBossOverlay();
             if (overlay == null) {
-                return;
+                return out;
             }
             if (bossMapField == null && !bossFieldTried) {
                 bossFieldTried = true;
@@ -227,20 +285,21 @@ public final class Tracker {
                 }
             }
             if (bossMapField == null) {
-                return;
+                return out;
             }
             Object m = bossMapField.get(overlay);
             if (!(m instanceof Map<?, ?> map)) {
-                return;
+                return out;
             }
             for (Object v : map.values()) {
                 if (v instanceof BossEvent be) {
-                    parseBar(be.getName().getString());
+                    out.add(be.getName().getString());
                 }
             }
         } catch (Throwable ignored) {
             // uczenie jest dodatkiem - nigdy nie moze wywalic gry
         }
+        return out;
     }
 
     private static void parseBar(String raw) {
@@ -277,6 +336,37 @@ public final class Tracker {
         }
     }
 
+    // ---------- diagnostyka: /cdhud info ----------
+
+    private static void say(Minecraft mc, String msg) {
+        mc.player.displayClientMessage(Component.literal(msg), false);
+    }
+
+    public static void info(Minecraft mc) {
+        if (mc.player == null) {
+            return;
+        }
+        ItemStack st = mc.player.getMainHandItem();
+        if (st.isEmpty()) {
+            say(mc, "[CooldownView] Trzymaj item w rece i wpisz /cdhud info");
+            return;
+        }
+        String idPath = BuiltInRegistries.ITEM.getKey(st.getItem()).getPath();
+        String name = st.getHoverName().getString();
+        String key = Cfg.norm(name);
+        String comps = components(st);
+        say(mc, "[CooldownView] item=" + idPath + " nazwa=" + name + " klucz=" + key);
+        say(mc, "[CooldownView] cooldown: manual=" + Cfg.manual.get(key)
+                + " komponent=" + fromComponent(comps)
+                + " lore=" + fromLore(comps)
+                + " nauczony=" + Cfg.learned.get(key));
+        for (int i = 0; i < comps.length(); i += 220) {
+            say(mc, "[CD-komponenty] " + comps.substring(i, Math.min(comps.length(), i + 220)));
+        }
+        List<String> bars = bossTexts(mc);
+        say(mc, "[CooldownView] paski (bossbar): " + (bars.isEmpty() ? "brak" : String.join(" || ", bars)));
+    }
+
     // ---------- dane dla HUD ----------
 
     public static String fmt(double s) {
@@ -296,26 +386,17 @@ public final class Tracker {
         if (m == null || m.isEmpty()) {
             return out;
         }
-        List<Timer> known = new ArrayList<>();
-        List<Timer> unknown = new ArrayList<>();
+        List<Timer> list = new ArrayList<>();
         for (Timer t : m.values()) {
-            if (t.endMs != 0) {
-                if (t.endMs > now) {
-                    known.add(t);
-                }
-            } else {
-                unknown.add(t);
+            if (t.endMs > now) {
+                list.add(t);
             }
         }
-        known.sort((a, b) -> Long.compare(a.endMs, b.endMs));
-        for (Timer t : known) {
+        list.sort((a, b) -> Long.compare(a.endMs, b.endMs));
+        for (Timer t : list) {
             double rem = (t.endMs - now) / 1000.0;
             int color = rem <= 5 ? 0xFF55FF55 : 0xFFFFFF55;
             out.add(new HudDraw.Row(t.icon, t.name, fmt(rem), color));
-        }
-        for (Timer t : unknown) {
-            long ago = (now - t.startMs) / 1000L;
-            out.add(new HudDraw.Row(t.icon, t.name, ago + "s temu", 0xFFAAAAAA));
         }
         return out;
     }

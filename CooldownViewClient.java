@@ -20,10 +20,15 @@ public final class CooldownViewClient implements ClientModInitializer {
         HudRenderCallback.EVENT.register((graphics, tickCounter) -> HudDraw.renderHud(graphics));
 
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) ->
-                dispatcher.register(ClientCommandManager.literal("cdhud").executes(ctx -> {
-                    pendingOpen = true;
-                    return 1;
-                })));
+                dispatcher.register(ClientCommandManager.literal("cdhud")
+                        .executes(ctx -> {
+                            pendingOpen = true;
+                            return 1;
+                        })
+                        .then(ClientCommandManager.literal("info").executes(ctx -> {
+                            Tracker.info(Minecraft.getInstance());
+                            return 1;
+                        }))));
     }
 
     private static void tick(Minecraft mc) {

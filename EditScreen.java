@@ -26,22 +26,13 @@ public final class EditScreen extends Screen {
         return Component.literal("Nick gracza: " + (Cfg.showNick ? "TAK" : "NIE"));
     }
 
-    private static Component unknownText() {
-        return Component.literal("Nieznane czasy: " + (Cfg.showUnknown ? "POKAZUJ" : "UKRYJ"));
-    }
-
     @Override
     protected void init() {
         int cx = this.width / 2;
         this.addRenderableWidget(Button.builder(nickText(), b -> {
             Cfg.showNick = !Cfg.showNick;
             b.setMessage(nickText());
-        }).bounds(cx - 155, this.height - 52, 150, 20).build());
-
-        this.addRenderableWidget(Button.builder(unknownText(), b -> {
-            Cfg.showUnknown = !Cfg.showUnknown;
-            b.setMessage(unknownText());
-        }).bounds(cx + 5, this.height - 52, 150, 20).build());
+        }).bounds(cx - 75, this.height - 52, 150, 20).build());
 
         this.addRenderableWidget(Button.builder(Component.literal("Resetuj pozycj\u0119"), b -> {
             Cfg.hudX = 0.78f;
