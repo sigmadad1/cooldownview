@@ -52,6 +52,7 @@ public final class Tracker {
 
     public static UUID targetId;
     public static String targetName = "";
+    public static AbstractClientPlayer target;
 
     private static int tickCount;
     private static boolean dirty;
@@ -72,6 +73,7 @@ public final class Tracker {
             STATES.clear();
             TIMERS.clear();
             targetId = null;
+            target = null;
             return;
         }
         tickCount++;
@@ -131,6 +133,7 @@ public final class Tracker {
 
     private static void pickTarget(Minecraft mc) {
         targetId = null;
+        target = null;
         targetName = "";
         Vec3 eye = mc.player.getEyePosition();
         Vec3 end = eye.add(mc.player.getViewVector(1.0f).scale(Cfg.maxDistance));
@@ -146,6 +149,7 @@ public final class Tracker {
                 if (d < best && mc.player.hasLineOfSight(p)) {
                     best = d;
                     targetId = p.getUUID();
+                    target = p;
                     targetName = p.getName().getString();
                 }
             }
@@ -396,7 +400,9 @@ public final class Tracker {
         for (Timer t : list) {
             double rem = (t.endMs - now) / 1000.0;
             int color = rem <= 5 ? 0xFF55FF55 : 0xFFFFFF55;
-            out.add(new HudDraw.Row(t.icon, t.name, fmt(rem), color));
+            float total = Math.max(1f, (t.endMs - t.startMs) / 1000f);
+            float frac = Math.max(0f, Math.min(1f, (float) rem / total));
+            out.add(new HudDraw.Row(t.icon, t.name, fmt(rem), color, frac));
         }
         return out;
     }

@@ -16,15 +16,20 @@ import java.util.TreeMap;
 public final class Cfg {
     /** Pozycja lewego gornego rogu okienka jako ulamek ekranu (0..1). */
     public static float hudX = 0.78f;
-    public static float hudY = 0.62f;
+    public static float hudY = 0.55f;
+    /** Rozmiar okienka (1.0 = 100%). */
+    public static float scale = 1.0f;
+
     public static boolean showNick = true;
-    /** Pokazuj uzycia itemow, ktorych czasu odnowienia nie znamy ("12s temu"). */
-    public static boolean showUnknown = true;
+    public static boolean showHead = true;
+    public static boolean showArmor = true;
+    public static boolean showHand = true;
+    public static boolean showCooldowns = true;
     public static int maxDistance = 64;
 
     /** Czasy wpisane recznie (sekundy). Klucz: nazwa itemu malymi literami, np. "blok widmo". */
     public static final Map<String, Integer> manual = new TreeMap<>();
-    /** Czasy nauczone automatycznie z Twoich wlasnych pasków (bossbar). */
+    /** Czasy nauczone automatycznie z Twoich wlasnych paskow (bossbar). */
     public static final Map<String, Integer> learned = new TreeMap<>();
 
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
@@ -59,6 +64,10 @@ public final class Cfg {
         return b.toString().trim();
     }
 
+    private static boolean bool(JsonObject o, String name, boolean def) {
+        return o.has(name) ? o.get(name).getAsBoolean() : def;
+    }
+
     public static void load() {
         try {
             Path f = file();
@@ -73,12 +82,14 @@ public final class Cfg {
             if (o.has("hudY")) {
                 hudY = o.get("hudY").getAsFloat();
             }
-            if (o.has("showNick")) {
-                showNick = o.get("showNick").getAsBoolean();
+            if (o.has("scale")) {
+                scale = Math.max(0.5f, Math.min(3.0f, o.get("scale").getAsFloat()));
             }
-            if (o.has("showUnknown")) {
-                showUnknown = o.get("showUnknown").getAsBoolean();
-            }
+            showNick = bool(o, "showNick", showNick);
+            showHead = bool(o, "showHead", showHead);
+            showArmor = bool(o, "showArmor", showArmor);
+            showHand = bool(o, "showHand", showHand);
+            showCooldowns = bool(o, "showCooldowns", showCooldowns);
             if (o.has("maxDistance")) {
                 maxDistance = Math.max(5, Math.min(128, o.get("maxDistance").getAsInt()));
             }
@@ -120,8 +131,12 @@ public final class Cfg {
             JsonObject o = new JsonObject();
             o.addProperty("hudX", hudX);
             o.addProperty("hudY", hudY);
+            o.addProperty("scale", scale);
             o.addProperty("showNick", showNick);
-            o.addProperty("showUnknown", showUnknown);
+            o.addProperty("showHead", showHead);
+            o.addProperty("showArmor", showArmor);
+            o.addProperty("showHand", showHand);
+            o.addProperty("showCooldowns", showCooldowns);
             o.addProperty("maxDistance", maxDistance);
             o.add("manual", toJson(manual));
             o.add("learned", toJson(learned));
